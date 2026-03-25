@@ -130,23 +130,95 @@ def format_row(status: RepoStatus) -> str:
     if status.error:
         return f"{name:<26} ERROR  {status.error}"
 
-    state = "CLEAN" if status.clean else "DIRTY"
+    if status.ahead > 0 and status.behind > 0:
+        sync_state = "NEEDS_PULL+PUSH"
+    elif status.ahead > 0:
+        sync_state = "NEEDS_PUSH"
+    elif status.behind > 0:
+        sync_state = "NEEDS_PULL"
+    else:
+        sync_state = "IN_SYNC"
+
     ab = f"+{status.ahead}/-{status.behind}"
+    state = "CLEAN" if status.clean else "DIRTY"
+    if status.clean:
+        return (
+            f"{name:<26} {state:<5} {sync_state:<15} "
+            f"br:{status.branch:<18} ab:{ab:<8}"
+        )
     return (
-        f"{name:<26} {state:<5} "
-        f"br:{status.branch:<18} "
-        f"ab:{ab:<8} "
-        f"stg:{status.staged:<3} mod:{status.modified:<3} "
-        f"untrk:{status.untracked:<3} conf:{status.conflicts:<3}"
+        f"{name:<26} {state:<5} {sync_state:<15} "
+        f"br:{status.branch:<18} ab:{ab:<8} local changes present"
     )
 
 
+def run_git(repo: Path, *args: str) -> tuple[bool, str]:
+    cmd = ["git", "-C", str(repo), *args]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode == 0:
+        return True, proc.stdout.strip()
+    msg = proc.stderr.strip() or proc.stdout.strip() or "git command failed"
+    return False, msg
+
+
+def sync_repo(repo: Path, status: RepoStatus) -> list[str]:
+    actions: list[str] = []
+
+    if status.error:
+        actions.append(f"skip: {status.error}")
+        return actions
+
+    if not status.clean:
+        actions.append("skip: repo is dirty")
+        return actions
+
+    ok, msg = run_git(repo, "fetch", "origin")
+    if not ok:
+        actions.append(f"fetch failed: {msg}")
+        return actions
+    actions.append("fetched origin")
+
+    refreshed = run_git_status(repo)
+    if refreshed.error:
+        actions.append(f"status failed after fetch: {refreshed.error}")
+        return actions
+
+    if refreshed.behind > 0:
+        ok, msg = run_git(repo, "pull", "--rebase")
+        if not ok:
+            actions.append(f"pull --rebase failed: {msg}")
+            return actions
+        actions.append("pulled --rebase")
+
+        refreshed = run_git_status(repo)
+        if refreshed.error:
+            actions.append(f"status failed after pull: {refreshed.error}")
+            return actions
+
+    if refreshed.ahead > 0:
+        ok, msg = run_git(repo, "push")
+        if not ok:
+            actions.append(f"push failed: {msg}")
+            return actions
+        actions.append("pushed")
+
+    if len(actions) == 1:
+        actions.append("already up to date")
+    return actions
+
+
 def main() -> int:
+    default_config = (Path(__file__).resolve().parent / "repos.toml").resolve()
     parser = argparse.ArgumentParser(description="Check git status across multiple repos.")
     parser.add_argument(
         "--config",
-        default="repos.toml",
-        help="Path to TOML config file (default: repos.toml)",
+        default=str(default_config),
+        help="Path to TOML config file (default: script_dir/repos.toml)",
+    )
+    parser.add_argument(
+        "--sync",
+        action="store_true",
+        help="Sync clean repos (fetch; pull --rebase if behind; push if ahead).",
     )
     args = parser.parse_args()
 
@@ -182,6 +254,9 @@ def main() -> int:
         else:
             status = run_git_status(repo)
         print(format_row(status))
+        if args.sync:
+            for action in sync_repo(repo, status):
+                print(f"  -> {action}")
 
     return 0
 
