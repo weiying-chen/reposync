@@ -1,4 +1,4 @@
-# git-check
+# repo-sync
 
 Check git status for multiple repositories listed in a TOML config.
 
