@@ -1,0 +1,5 @@
+# Copy this file to repos.toml and edit the list.
+repos = [
+  "~/text/ev4",
+  "~/python/word",
+]
