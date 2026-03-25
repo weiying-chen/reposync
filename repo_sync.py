@@ -55,6 +55,13 @@ def colorize(text: str, color_code: str, enabled: bool) -> str:
     return f"{color_code}{text}{COLOR_RESET}"
 
 
+def format_status_token(status: str, use_color: bool) -> str:
+    color = STATUS_COLORS.get(status, "")
+    if not color:
+        return status
+    return colorize(status, color, use_color)
+
+
 def run_git_status(repo: Path) -> RepoStatus:
     cmd = ["git", "-C", str(repo), "status", "--porcelain=2", "--branch"]
     try:
@@ -242,9 +249,8 @@ def get_remote_commit_info(repo: Path, status: RepoStatus) -> RemoteCommitInfo:
 def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo, use_color: bool) -> list[str]:
     name = status.path.name
     s_status = sync_status(status)
-    color = STATUS_COLORS.get(s_status, "")
     name_display = colorize(name, COLOR_CYAN, use_color)
-    status_display = colorize(s_status, color, use_color) if color else s_status
+    status_display = format_status_token(s_status, use_color)
 
     lines = [f"{name_display}  {status_display}"]
     lines.append(f"  local path: {status.path}")
@@ -314,19 +320,11 @@ def sync_repo(repo: Path, status: RepoStatus) -> list[str]:
     return actions
 
 
-def summarize_sync(actions: list[str], repo: Path) -> str:
-    if not actions:
-        return "SYNC_FAILED"
-    if any("failed" in action for action in actions):
-        return "SYNC_FAILED"
-    if any(action.startswith("skip:") for action in actions):
-        return "SYNC_SKIPPED"
+def summarize_sync_status(repo: Path, fallback: RepoStatus) -> str:
     final = run_git_status(repo)
     if final.error:
-        return "SYNC_FAILED"
-    if final.clean and final.ahead == 0 and final.behind == 0:
-        return "SYNC_OK"
-    return "SYNC_PARTIAL"
+        return sync_status(fallback)
+    return sync_status(final)
 
 
 def main() -> int:
@@ -390,7 +388,8 @@ def main() -> int:
             actions = sync_repo(repo, status)
             for action in actions:
                 print(f"  -> {action}")
-            print(f"  => {summarize_sync(actions, repo)}")
+            final_status = summarize_sync_status(repo, status)
+            print(f"  => {format_status_token(final_status, use_color)}")
 
         if i < len(repos) - 1:
             print()

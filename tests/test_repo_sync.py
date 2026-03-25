@@ -46,6 +46,12 @@ def test_colorize_enabled_and_disabled() -> None:
     assert repo_sync.colorize("x", "\033[31m", True) == "\x1b[31mx\x1b[0m"
 
 
+def test_format_status_token_colorized_and_plain() -> None:
+    assert repo_sync.format_status_token("IN_SYNC", False) == "IN_SYNC"
+    assert repo_sync.format_status_token("IN_SYNC", True) == "\x1b[32mIN_SYNC\x1b[0m"
+    assert repo_sync.format_status_token("UNKNOWN", True) == "UNKNOWN"
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
@@ -278,19 +284,16 @@ def test_sync_repo_already_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:
     assert actions == ["fetched origin", "already up to date"]
 
 
-def test_summarize_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert repo_sync.summarize_sync([], Path("/tmp/repo")) == "SYNC_FAILED"
-    assert repo_sync.summarize_sync(["fetch failed: x"], Path("/tmp/repo")) == "SYNC_FAILED"
-    assert repo_sync.summarize_sync(["skip: repo is dirty"], Path("/tmp/repo")) == "SYNC_SKIPPED"
-
+def test_summarize_sync_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    fallback = make_status(clean=False)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(error="oops"))
-    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_FAILED"
+    assert repo_sync.summarize_sync_status(Path("/tmp/repo"), fallback) == "DIRTY"
 
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True, ahead=0, behind=0))
-    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_OK"
+    assert repo_sync.summarize_sync_status(Path("/tmp/repo"), fallback) == "IN_SYNC"
 
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True, ahead=1, behind=0))
-    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_PARTIAL"
+    assert repo_sync.summarize_sync_status(Path("/tmp/repo"), fallback) == "NEEDS_PUSH"
 
 
 def test_main_missing_config(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -333,11 +336,11 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
     monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1  IN_SYNC"])
     monkeypatch.setattr(repo_sync, "sync_repo", lambda *_a, **_k: ["fetched origin", "already up to date"])
-    monkeypatch.setattr(repo_sync, "summarize_sync", lambda *_a, **_k: "SYNC_OK")
+    monkeypatch.setattr(repo_sync, "summarize_sync_status", lambda *_a, **_k: "IN_SYNC")
 
     rc = repo_sync.main()
     out = capsys.readouterr()
 
     assert rc == 0
     assert "  -> fetched origin" in out.out
-    assert "  => SYNC_OK" in out.out
+    assert "  => IN_SYNC" in out.out
