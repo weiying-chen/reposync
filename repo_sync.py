@@ -252,7 +252,7 @@ def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo, use_color: b
     name_display = colorize(name, COLOR_CYAN, use_color)
     status_display = format_status_token(s_status, use_color)
 
-    lines = [f"{name_display}  {status_display}"]
+    lines = [f"{name_display} {status_display}"]
     lines.append(f"  local path: {status.path}")
     lines.append(f"  local branch: {status.branch}")
 

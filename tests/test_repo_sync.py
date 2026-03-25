@@ -208,7 +208,7 @@ def test_render_repo_block_plain_and_error() -> None:
 
     lines = repo_sync.render_repo_block(status, remote, use_color=False)
 
-    assert lines[0] == "myrepo  IN_SYNC"
+    assert lines[0] == "myrepo IN_SYNC"
     assert "  local path: /tmp/myrepo" in lines
     assert "  local branch: main" in lines
     assert "  remote commit: fix bug" in lines
@@ -314,14 +314,14 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
-    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1  IN_SYNC", "  local path: /tmp/r1"])
+    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC", "  local path: /tmp/r1"])
 
     rc = repo_sync.main()
     out = capsys.readouterr()
 
     assert rc == 0
     assert "repo-sync (1 repos)" in out.out
-    assert "r1  IN_SYNC" in out.out
+    assert "r1 IN_SYNC" in out.out
 
 
 def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -334,7 +334,7 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
-    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1  IN_SYNC"])
+    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
     monkeypatch.setattr(repo_sync, "sync_repo", lambda *_a, **_k: ["fetched origin", "already up to date"])
     monkeypatch.setattr(repo_sync, "summarize_sync_status", lambda *_a, **_k: "IN_SYNC")
 
