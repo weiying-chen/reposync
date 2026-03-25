@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -19,6 +20,7 @@ except ModuleNotFoundError:  # pragma: no cover
 class RepoStatus:
     path: Path
     branch: str
+    upstream: str | None
     ahead: int
     behind: int
     staged: int
@@ -29,6 +31,12 @@ class RepoStatus:
     error: str | None = None
 
 
+@dataclass
+class RemoteCommitInfo:
+    message: str
+    age: str
+
+
 def run_git_status(repo: Path) -> RepoStatus:
     cmd = ["git", "-C", str(repo), "status", "--porcelain=2", "--branch"]
     try:
@@ -37,6 +45,7 @@ def run_git_status(repo: Path) -> RepoStatus:
         return RepoStatus(
             path=repo,
             branch="-",
+            upstream=None,
             ahead=0,
             behind=0,
             staged=0,
@@ -52,6 +61,7 @@ def run_git_status(repo: Path) -> RepoStatus:
         return RepoStatus(
             path=repo,
             branch="-",
+            upstream=None,
             ahead=0,
             behind=0,
             staged=0,
@@ -63,6 +73,7 @@ def run_git_status(repo: Path) -> RepoStatus:
         )
 
     branch = "(detached)"
+    upstream: str | None = None
     ahead = 0
     behind = 0
     staged = 0
@@ -73,6 +84,8 @@ def run_git_status(repo: Path) -> RepoStatus:
     for line in proc.stdout.splitlines():
         if line.startswith("# branch.head "):
             branch = line.split(" ", 2)[2]
+        elif line.startswith("# branch.upstream "):
+            upstream = line.split(" ", 2)[2]
         elif line.startswith("# branch.ab "):
             # Format: # branch.ab +1 -2
             parts = line.split()
@@ -97,6 +110,7 @@ def run_git_status(repo: Path) -> RepoStatus:
     return RepoStatus(
         path=repo,
         branch=branch,
+        upstream=upstream,
         ahead=ahead,
         behind=behind,
         staged=staged,
@@ -125,31 +139,103 @@ def load_repos(config_path: Path) -> list[Path]:
     return out
 
 
-def format_row(status: RepoStatus) -> str:
-    name = status.path.name
+def sync_status(status: RepoStatus) -> str:
     if status.error:
-        return f"{name:<26} ERROR  {status.error}"
-
+        return "ERROR"
+    if not status.clean:
+        return "DIRTY"
     if status.ahead > 0 and status.behind > 0:
-        sync_state = "NEEDS_PULL+PUSH"
-    elif status.ahead > 0:
-        sync_state = "NEEDS_PUSH"
-    elif status.behind > 0:
-        sync_state = "NEEDS_PULL"
-    else:
-        sync_state = "IN_SYNC"
+        return "DIVERGED"
+    if status.ahead > 0:
+        return "NEEDS_PUSH"
+    if status.behind > 0:
+        return "NEEDS_PULL"
+    return "IN_SYNC"
 
-    ab = f"+{status.ahead}/-{status.behind}"
-    state = "CLEAN" if status.clean else "DIRTY"
-    if status.clean:
-        return (
-            f"{name:<26} {state:<5} {sync_state:<15} "
-            f"br:{status.branch:<18} ab:{ab:<8}"
-        )
-    return (
-        f"{name:<26} {state:<5} {sync_state:<15} "
-        f"br:{status.branch:<18} ab:{ab:<8} local changes present"
-    )
+
+def format_time_ago(epoch_seconds: int) -> str:
+    now = datetime.now(timezone.utc)
+    then = datetime.fromtimestamp(epoch_seconds, tz=timezone.utc)
+    delta_seconds = int((now - then).total_seconds())
+    if delta_seconds < 0:
+        delta_seconds = 0
+
+    if delta_seconds < 60:
+        return "just now"
+
+    minutes = delta_seconds // 60
+    if minutes < 60:
+        return f"{minutes}m ago"
+
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h ago"
+
+    days = hours // 24
+    if days < 7:
+        return f"{days}d ago"
+
+    weeks = days // 7
+    if weeks < 5:
+        return f"{weeks}w ago"
+
+    months = days // 30
+    if months < 12:
+        return f"{months}mo ago"
+
+    years = days // 365
+    return f"{years}y ago"
+
+
+def get_remote_commit_info(repo: Path, status: RepoStatus) -> RemoteCommitInfo:
+    if status.error:
+        return RemoteCommitInfo(message="-", age="-")
+
+    if not status.upstream:
+        return RemoteCommitInfo(message="(no upstream)", age="-")
+
+    cmd = [
+        "git",
+        "-C",
+        str(repo),
+        "log",
+        "-1",
+        "--format=%s%n%ct",
+        status.upstream,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        msg = proc.stderr.strip() or "unable to read upstream commit"
+        return RemoteCommitInfo(message=f"({msg})", age="-")
+
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return RemoteCommitInfo(message="(no remote commit)", age="-")
+
+    message = lines[0]
+    try:
+        age = format_time_ago(int(lines[1]))
+    except ValueError:
+        age = "-"
+
+    return RemoteCommitInfo(message=message, age=age)
+
+
+def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo) -> list[str]:
+    name = status.path.name
+    s_status = sync_status(status)
+
+    lines = [f"{name}  {s_status}"]
+    lines.append(f"  local path: {status.path}")
+    lines.append(f"  local branch: {status.branch}")
+
+    if status.error:
+        lines.append(f"  error: {status.error}")
+    else:
+        lines.append(f"  remote commit: {remote.message}")
+        lines.append(f"  remote age: {remote.age}")
+
+    return lines
 
 
 def run_git(repo: Path, *args: str) -> tuple[bool, str]:
@@ -248,15 +334,15 @@ def main() -> int:
         print(f"Failed to load config: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Config: {config_path}")
-    print(f"Repos:  {len(repos)}")
-    print("-" * 110)
+    print(f"repo-sync ({len(repos)} repos)")
+    print()
 
-    for repo in repos:
+    for i, repo in enumerate(repos):
         if not repo.exists():
             status = RepoStatus(
                 path=repo,
                 branch="-",
+                upstream=None,
                 ahead=0,
                 behind=0,
                 staged=0,
@@ -268,12 +354,19 @@ def main() -> int:
             )
         else:
             status = run_git_status(repo)
-        print(format_row(status))
+
+        remote = get_remote_commit_info(repo, status)
+        for line in render_repo_block(status, remote):
+            print(line)
+
         if args.sync:
             actions = sync_repo(repo, status)
             for action in actions:
                 print(f"  -> {action}")
             print(f"  => {summarize_sync(actions, repo)}")
+
+        if i < len(repos) - 1:
+            print()
 
     return 0
 
