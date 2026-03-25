@@ -207,6 +207,21 @@ def sync_repo(repo: Path, status: RepoStatus) -> list[str]:
     return actions
 
 
+def summarize_sync(actions: list[str], repo: Path) -> str:
+    if not actions:
+        return "SYNC_FAILED"
+    if any("failed" in action for action in actions):
+        return "SYNC_FAILED"
+    if any(action.startswith("skip:") for action in actions):
+        return "SYNC_SKIPPED"
+    final = run_git_status(repo)
+    if final.error:
+        return "SYNC_FAILED"
+    if final.clean and final.ahead == 0 and final.behind == 0:
+        return "SYNC_OK"
+    return "SYNC_PARTIAL"
+
+
 def main() -> int:
     default_config = (Path(__file__).resolve().parent / "repos.toml").resolve()
     parser = argparse.ArgumentParser(description="Check git status across multiple repos.")
@@ -255,8 +270,10 @@ def main() -> int:
             status = run_git_status(repo)
         print(format_row(status))
         if args.sync:
-            for action in sync_repo(repo, status):
+            actions = sync_repo(repo, status)
+            for action in actions:
                 print(f"  -> {action}")
+            print(f"  => {summarize_sync(actions, repo)}")
 
     return 0
 
