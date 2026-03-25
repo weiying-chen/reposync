@@ -15,7 +15,7 @@ Check git status for multiple repositories listed in a TOML config.
 
 ## Run
 ```bash
-python3 check_repos.py --config repos.toml
+python3 repo_sync.py --config repos.toml
 ```
 
 ## Config format
