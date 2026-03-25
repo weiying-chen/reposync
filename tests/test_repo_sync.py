@@ -1,0 +1,343 @@
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import repo_sync
+
+
+def make_status(
+    *,
+    path: Path | None = None,
+    branch: str = "main",
+    upstream: str | None = "origin/main",
+    ahead: int = 0,
+    behind: int = 0,
+    staged: int = 0,
+    modified: int = 0,
+    untracked: int = 0,
+    conflicts: int = 0,
+    clean: bool = True,
+    error: str | None = None,
+) -> repo_sync.RepoStatus:
+    return repo_sync.RepoStatus(
+        path=path or Path("/tmp/demo"),
+        branch=branch,
+        upstream=upstream,
+        ahead=ahead,
+        behind=behind,
+        staged=staged,
+        modified=modified,
+        untracked=untracked,
+        conflicts=conflicts,
+        clean=clean,
+        error=error,
+    )
+
+
+def test_colorize_enabled_and_disabled() -> None:
+    assert repo_sync.colorize("x", "\033[31m", False) == "x"
+    assert repo_sync.colorize("x", "\033[31m", True) == "\x1b[31mx\x1b[0m"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (make_status(error="bad"), "ERROR"),
+        (make_status(clean=False), "DIRTY"),
+        (make_status(ahead=1, behind=1), "DIVERGED"),
+        (make_status(ahead=1), "NEEDS_PUSH"),
+        (make_status(behind=1), "NEEDS_PULL"),
+        (make_status(), "IN_SYNC"),
+    ],
+)
+def test_sync_status(status: repo_sync.RepoStatus, expected: str) -> None:
+    assert repo_sync.sync_status(status) == expected
+
+
+def test_format_time_ago_uses_expected_buckets(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixed_now = datetime(2026, 3, 25, 0, 0, 0, tzinfo=timezone.utc)
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now
+
+        @classmethod
+        def fromtimestamp(cls, ts, tz=None):
+            return datetime.fromtimestamp(ts, tz=tz)
+
+    monkeypatch.setattr(repo_sync, "datetime", FakeDatetime)
+
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp())) == "just now"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 180) == "3m ago"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 7200) == "2h ago"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 172800) == "2d ago"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 1209600) == "2w ago"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 7776000) == "3mo ago"
+    assert repo_sync.format_time_ago(int(fixed_now.timestamp()) - 63072000) == "2y ago"
+
+
+def test_load_repos_parses_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REPO_SYNC_TMP", str(tmp_path / "via_env"))
+    cfg = tmp_path / "repos.toml"
+    cfg.write_text('repos = ["$REPO_SYNC_TMP", "~/tmp"]\n', encoding="utf-8")
+
+    repos = repo_sync.load_repos(cfg)
+
+    assert repos[0] == (tmp_path / "via_env").resolve()
+    assert repos[1] == Path.home().joinpath("tmp").resolve()
+
+
+def test_load_repos_validates_schema(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text('repos = "not-a-list"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="list named 'repos'"):
+        repo_sync.load_repos(bad)
+
+    bad2 = tmp_path / "bad2.toml"
+    bad2.write_text("repos = [1]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a string"):
+        repo_sync.load_repos(bad2)
+
+
+def test_run_git_status_parses_porcelain(monkeypatch: pytest.MonkeyPatch) -> None:
+    output = "\n".join(
+        [
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +2 -1",
+            "1 M. N... 100644 100644 100644 a b file1",
+            "1 .M N... 100644 100644 100644 a b file2",
+            "u UU N... 100644 100644 100644 100644 a b c conflict.txt",
+            "? new.txt",
+        ]
+    )
+
+    def fake_run(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", fake_run)
+    st = repo_sync.run_git_status(Path("/tmp/repo"))
+
+    assert st.branch == "main"
+    assert st.upstream == "origin/main"
+    assert st.ahead == 2
+    assert st.behind == 1
+    assert st.staged == 1
+    assert st.modified == 1
+    assert st.conflicts == 1
+    assert st.untracked == 1
+    assert st.clean is False
+    assert st.error is None
+
+
+def test_run_git_status_handles_git_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_not_found(*_args, **_kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", raise_not_found)
+    st = repo_sync.run_git_status(Path("/tmp/repo"))
+    assert st.error == "git not found"
+
+
+def test_run_git_status_handles_command_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(*_args, **_kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="bad repo")
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", fake_run)
+    st = repo_sync.run_git_status(Path("/tmp/repo"))
+    assert st.error == "bad repo"
+
+
+def test_get_remote_commit_info_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    status_err = make_status(error="oops")
+    assert repo_sync.get_remote_commit_info(Path("/tmp/repo"), status_err) == repo_sync.RemoteCommitInfo("-", "-")
+
+    status_no_upstream = make_status(upstream=None)
+    assert repo_sync.get_remote_commit_info(Path("/tmp/repo"), status_no_upstream) == repo_sync.RemoteCommitInfo(
+        "(no upstream)", "-"
+    )
+
+    def fail_run(*_args, **_kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="no such ref")
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", fail_run)
+    info = repo_sync.get_remote_commit_info(Path("/tmp/repo"), make_status())
+    assert "no such ref" in info.message
+    assert info.age == "-"
+
+
+def test_get_remote_commit_info_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixed_now = int(time.time())
+
+    def ok_run(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=f"A message\n{fixed_now - 3600}\n", stderr="")
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", ok_run)
+    monkeypatch.setattr(repo_sync, "format_time_ago", lambda _ts: "1h ago")
+
+    info = repo_sync.get_remote_commit_info(Path("/tmp/repo"), make_status())
+    assert info == repo_sync.RemoteCommitInfo(message="A message", age="1h ago")
+
+
+def test_get_remote_commit_info_handles_bad_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    def malformed(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout="just-message\\n", stderr="")
+
+    monkeypatch.setattr(repo_sync.subprocess, "run", malformed)
+    info = repo_sync.get_remote_commit_info(Path("/tmp/repo"), make_status())
+    assert info == repo_sync.RemoteCommitInfo(message="(no remote commit)", age="-")
+
+
+def test_render_repo_block_plain_and_error() -> None:
+    status = make_status(path=Path("/tmp/myrepo"), branch="main")
+    remote = repo_sync.RemoteCommitInfo(message="fix bug", age="2h ago")
+
+    lines = repo_sync.render_repo_block(status, remote, use_color=False)
+
+    assert lines[0] == "myrepo  IN_SYNC"
+    assert "  local path: /tmp/myrepo" in lines
+    assert "  local branch: main" in lines
+    assert "  remote commit: fix bug" in lines
+    assert "  remote age: 2h ago" in lines
+
+    err_lines = repo_sync.render_repo_block(make_status(error="broken"), remote, use_color=False)
+    assert err_lines[-1] == "  error: broken"
+
+
+def test_render_repo_block_colorized() -> None:
+    status = make_status(path=Path("/tmp/myrepo"), behind=1)
+    lines = repo_sync.render_repo_block(status, repo_sync.RemoteCommitInfo("m", "a"), use_color=True)
+    assert "\x1b[36mmyrepo\x1b[0m" in lines[0]
+    assert "\x1b[33mNEEDS_PULL\x1b[0m" in lines[0]
+
+
+def test_run_git_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        repo_sync.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="ok\n", stderr=""),
+    )
+    ok, msg = repo_sync.run_git(Path("/tmp/repo"), "status")
+    assert (ok, msg) == (True, "ok")
+
+    monkeypatch.setattr(
+        repo_sync.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr="nope"),
+    )
+    ok, msg = repo_sync.run_git(Path("/tmp/repo"), "status")
+    assert (ok, msg) == (False, "nope")
+
+
+def test_sync_repo_skip_paths() -> None:
+    assert repo_sync.sync_repo(Path("/tmp/x"), make_status(error="e")) == ["skip: e"]
+    assert repo_sync.sync_repo(Path("/tmp/x"), make_status(clean=False)) == ["skip: repo is dirty"]
+
+
+def test_sync_repo_full_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run_git(_repo: Path, *args: str):
+        calls.append(args)
+        return True, ""
+
+    states = iter(
+        [
+            make_status(behind=1, ahead=0, clean=True),
+            make_status(behind=0, ahead=1, clean=True),
+        ]
+    )
+
+    monkeypatch.setattr(repo_sync, "run_git", fake_run_git)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: next(states))
+
+    actions = repo_sync.sync_repo(Path("/tmp/repo"), make_status(clean=True))
+
+    assert actions == ["fetched origin", "pulled --rebase", "pushed"]
+    assert calls == [("fetch", "origin"), ("pull", "--rebase"), ("push",)]
+
+
+def test_sync_repo_fetch_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (False, "no network"))
+    actions = repo_sync.sync_repo(Path("/tmp/repo"), make_status(clean=True))
+    assert actions == ["fetch failed: no network"]
+
+
+def test_sync_repo_already_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True))
+    actions = repo_sync.sync_repo(Path("/tmp/repo"), make_status(clean=True))
+    assert actions == ["fetched origin", "already up to date"]
+
+
+def test_summarize_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert repo_sync.summarize_sync([], Path("/tmp/repo")) == "SYNC_FAILED"
+    assert repo_sync.summarize_sync(["fetch failed: x"], Path("/tmp/repo")) == "SYNC_FAILED"
+    assert repo_sync.summarize_sync(["skip: repo is dirty"], Path("/tmp/repo")) == "SYNC_SKIPPED"
+
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(error="oops"))
+    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_FAILED"
+
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True, ahead=0, behind=0))
+    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_OK"
+
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True, ahead=1, behind=0))
+    assert repo_sync.summarize_sync(["fetched origin"], Path("/tmp/repo")) == "SYNC_PARTIAL"
+
+
+def test_main_missing_config(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", "/tmp/does-not-exist.toml"])
+    rc = repo_sync.main()
+    out = capsys.readouterr()
+    assert rc == 2
+    assert "Config not found:" in out.err
+
+
+def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = Path("/tmp/fake.toml")
+    repos = [Path("/tmp/r1")]
+    st = make_status(path=repos[0], clean=True)
+
+    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
+    monkeypatch.setattr(Path, "exists", lambda self: True if self == cfg else False)
+    monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
+    monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
+    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1  IN_SYNC", "  local path: /tmp/r1"])
+
+    rc = repo_sync.main()
+    out = capsys.readouterr()
+
+    assert rc == 0
+    assert "repo-sync (1 repos)" in out.out
+    assert "r1  IN_SYNC" in out.out
+
+
+def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = Path("/tmp/fake.toml")
+    repos = [Path("/tmp/r1")]
+    st = make_status(path=repos[0], clean=True)
+
+    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--sync", "--no-color"])
+    monkeypatch.setattr(Path, "exists", lambda self: True if self == cfg else False)
+    monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
+    monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
+    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1  IN_SYNC"])
+    monkeypatch.setattr(repo_sync, "sync_repo", lambda *_a, **_k: ["fetched origin", "already up to date"])
+    monkeypatch.setattr(repo_sync, "summarize_sync", lambda *_a, **_k: "SYNC_OK")
+
+    rc = repo_sync.main()
+    out = capsys.readouterr()
+
+    assert rc == 0
+    assert "  -> fetched origin" in out.out
+    assert "  => SYNC_OK" in out.out
