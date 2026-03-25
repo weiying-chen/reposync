@@ -37,6 +37,24 @@ class RemoteCommitInfo:
     age: str
 
 
+COLOR_RESET = "\033[0m"
+COLOR_CYAN = "\033[36m"
+STATUS_COLORS = {
+    "IN_SYNC": "\033[32m",
+    "NEEDS_PULL": "\033[33m",
+    "NEEDS_PUSH": "\033[34m",
+    "DIVERGED": "\033[31m",
+    "DIRTY": "\033[35m",
+    "ERROR": "\033[31m",
+}
+
+
+def colorize(text: str, color_code: str, enabled: bool) -> str:
+    if not enabled:
+        return text
+    return f"{color_code}{text}{COLOR_RESET}"
+
+
 def run_git_status(repo: Path) -> RepoStatus:
     cmd = ["git", "-C", str(repo), "status", "--porcelain=2", "--branch"]
     try:
@@ -221,11 +239,14 @@ def get_remote_commit_info(repo: Path, status: RepoStatus) -> RemoteCommitInfo:
     return RemoteCommitInfo(message=message, age=age)
 
 
-def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo) -> list[str]:
+def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo, use_color: bool) -> list[str]:
     name = status.path.name
     s_status = sync_status(status)
+    color = STATUS_COLORS.get(s_status, "")
+    name_display = colorize(name, COLOR_CYAN, use_color)
+    status_display = colorize(s_status, color, use_color) if color else s_status
 
-    lines = [f"{name}  {s_status}"]
+    lines = [f"{name_display}  {status_display}"]
     lines.append(f"  local path: {status.path}")
     lines.append(f"  local branch: {status.branch}")
 
@@ -321,7 +342,13 @@ def main() -> int:
         action="store_true",
         help="Sync clean repos (fetch; pull --rebase if behind; push if ahead).",
     )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="Disable ANSI colors in output.",
+    )
     args = parser.parse_args()
+    use_color = not args.no_color and sys.stdout.isatty()
 
     config_path = Path(os.path.expanduser(args.config)).resolve()
     if not config_path.exists():
@@ -356,7 +383,7 @@ def main() -> int:
             status = run_git_status(repo)
 
         remote = get_remote_commit_info(repo, status)
-        for line in render_repo_block(status, remote):
+        for line in render_repo_block(status, remote, use_color):
             print(line)
 
         if args.sync:
