@@ -341,6 +341,11 @@ def main() -> int:
         help="Sync clean repos (fetch; pull --rebase if behind; push if ahead).",
     )
     parser.add_argument(
+        "--skip-in-sync",
+        action="store_true",
+        help="With --sync, skip sync actions for repos already IN_SYNC.",
+    )
+    parser.add_argument(
         "--no-color",
         action="store_true",
         help="Disable ANSI colors in output.",
@@ -385,10 +390,14 @@ def main() -> int:
             print(line)
 
         if args.sync:
-            actions = sync_repo(repo, status)
+            if args.skip_in_sync and sync_status(status) == "IN_SYNC":
+                actions = ["skip: already in sync"]
+                final_status = "IN_SYNC"
+            else:
+                actions = sync_repo(repo, status)
+                final_status = summarize_sync_status(repo, status)
             for action in actions:
                 print(f"  -> {action}")
-            final_status = summarize_sync_status(repo, status)
             print(f"  => {format_status_token(final_status, use_color)}")
 
         if i < len(repos) - 1:

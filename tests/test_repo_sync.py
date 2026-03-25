@@ -310,7 +310,7 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     st = make_status(path=repos[0], clean=True)
 
     monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
-    monkeypatch.setattr(Path, "exists", lambda self: True if self == cfg else False)
+    monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
@@ -330,7 +330,7 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     st = make_status(path=repos[0], clean=True)
 
     monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--sync", "--no-color"])
-    monkeypatch.setattr(Path, "exists", lambda self: True if self == cfg else False)
+    monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
@@ -344,3 +344,44 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     assert rc == 0
     assert "  -> fetched origin" in out.out
     assert "  => IN_SYNC" in out.out
+
+
+def test_main_with_skip_in_sync_skips_sync_actions(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = Path("/tmp/fake.toml")
+    repos = [Path("/tmp/r1")]
+    st = make_status(path=repos[0], clean=True, ahead=0, behind=0)
+
+    monkeypatch.setattr(
+        repo_sync.sys,
+        "argv",
+        ["repo_sync.py", "--config", str(cfg), "--sync", "--skip-in-sync", "--no-color"],
+    )
+    monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
+    monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
+    monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
+    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
+
+    called = {"sync_repo": False, "summarize": False}
+
+    def fake_sync_repo(*_a, **_k):
+        called["sync_repo"] = True
+        return ["should not run"]
+
+    def fake_summarize(*_a, **_k):
+        called["summarize"] = True
+        return "IN_SYNC"
+
+    monkeypatch.setattr(repo_sync, "sync_repo", fake_sync_repo)
+    monkeypatch.setattr(repo_sync, "summarize_sync_status", fake_summarize)
+
+    rc = repo_sync.main()
+    out = capsys.readouterr()
+
+    assert rc == 0
+    assert "  -> skip: already in sync" in out.out
+    assert "  => IN_SYNC" in out.out
+    assert called["sync_repo"] is False
+    assert called["summarize"] is False
