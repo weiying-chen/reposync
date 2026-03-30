@@ -284,6 +284,25 @@ def test_sync_repo_already_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:
     assert actions == ["fetched origin", "already up to date"]
 
 
+def test_sync_repo_skip_fetch_uses_given_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run_git(_repo: Path, *args: str):
+        calls.append(args)
+        return True, ""
+
+    monkeypatch.setattr(repo_sync, "run_git", fake_run_git)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(clean=True, ahead=0, behind=0))
+    actions = repo_sync.sync_repo(
+        Path("/tmp/repo"),
+        make_status(clean=True, behind=1, ahead=0),
+        skip_fetch=True,
+    )
+
+    assert actions == ["pulled --rebase", "already up to date"]
+    assert calls == [("pull", "--rebase")]
+
+
 def test_summarize_sync_status(monkeypatch: pytest.MonkeyPatch) -> None:
     fallback = make_status(clean=False)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: make_status(error="oops"))
@@ -312,6 +331,7 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
     monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC", "  local path: /tmp/r1"])
@@ -332,6 +352,7 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--sync", "--no-color"])
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
     monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
@@ -360,6 +381,7 @@ def test_main_with_skip_in_sync_skips_sync_actions(
     )
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
     monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
@@ -385,3 +407,29 @@ def test_main_with_skip_in_sync_skips_sync_actions(
     assert "  => IN_SYNC" in out.out
     assert called["sync_repo"] is False
     assert called["summarize"] is False
+
+
+def test_main_no_fetch_skips_prefetch(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = Path("/tmp/fake.toml")
+    repos = [Path("/tmp/r1")]
+    st = make_status(path=repos[0], clean=True, behind=1)
+
+    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-fetch", "--no-color"])
+    monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0]} else False)
+    monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
+    monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
+
+    called = {"fetch": False}
+
+    def fake_run_git(_repo: Path, *args: str):
+        if args == ("fetch", "origin"):
+            called["fetch"] = True
+        return True, ""
+
+    monkeypatch.setattr(repo_sync, "run_git", fake_run_git)
+
+    rc = repo_sync.main()
+    _out = capsys.readouterr()
+    assert rc == 0
+    assert called["fetch"] is False

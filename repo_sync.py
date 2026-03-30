@@ -274,7 +274,7 @@ def run_git(repo: Path, *args: str) -> tuple[bool, str]:
     return False, msg
 
 
-def sync_repo(repo: Path, status: RepoStatus) -> list[str]:
+def sync_repo(repo: Path, status: RepoStatus, skip_fetch: bool = False) -> list[str]:
     actions: list[str] = []
 
     if status.error:
@@ -285,16 +285,19 @@ def sync_repo(repo: Path, status: RepoStatus) -> list[str]:
         actions.append("skip: repo is dirty")
         return actions
 
-    ok, msg = run_git(repo, "fetch", "origin")
-    if not ok:
-        actions.append(f"fetch failed: {msg}")
-        return actions
-    actions.append("fetched origin")
+    if skip_fetch:
+        refreshed = status
+    else:
+        ok, msg = run_git(repo, "fetch", "origin")
+        if not ok:
+            actions.append(f"fetch failed: {msg}")
+            return actions
+        actions.append("fetched origin")
 
-    refreshed = run_git_status(repo)
-    if refreshed.error:
-        actions.append(f"status failed after fetch: {refreshed.error}")
-        return actions
+        refreshed = run_git_status(repo)
+        if refreshed.error:
+            actions.append(f"status failed after fetch: {refreshed.error}")
+            return actions
 
     if refreshed.behind > 0:
         ok, msg = run_git(repo, "pull", "--rebase")
@@ -350,6 +353,11 @@ def main() -> int:
         action="store_true",
         help="Disable ANSI colors in output.",
     )
+    parser.add_argument(
+        "--no-fetch",
+        action="store_true",
+        help="Do not fetch before status checks.",
+    )
     args = parser.parse_args()
     use_color = not args.no_color and sys.stdout.isatty()
 
@@ -385,6 +393,15 @@ def main() -> int:
         else:
             status = run_git_status(repo)
 
+        did_prefetch = False
+        if not args.no_fetch and repo.exists() and not status.error:
+            ok, _msg = run_git(repo, "fetch", "origin")
+            if ok:
+                refreshed = run_git_status(repo)
+                if not refreshed.error:
+                    status = refreshed
+                    did_prefetch = True
+
         remote = get_remote_commit_info(repo, status)
         for line in render_repo_block(status, remote, use_color):
             print(line)
@@ -394,7 +411,7 @@ def main() -> int:
                 actions = ["skip: already in sync"]
                 final_status = "IN_SYNC"
             else:
-                actions = sync_repo(repo, status)
+                actions = sync_repo(repo, status, skip_fetch=did_prefetch)
                 final_status = summarize_sync_status(repo, status)
             for action in actions:
                 print(f"  -> {action}")
