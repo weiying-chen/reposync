@@ -47,9 +47,9 @@ def test_colorize_enabled_and_disabled() -> None:
 
 
 def test_format_status_token_colorized_and_plain() -> None:
-    assert repo_sync.format_status_token("IN_SYNC", False) == "IN_SYNC"
-    assert repo_sync.format_status_token("IN_SYNC", True) == "\x1b[32mIN_SYNC\x1b[0m"
-    assert repo_sync.format_status_token("UNKNOWN", True) == "UNKNOWN"
+    assert repo_sync.format_status_token("IN_SYNC", False) == "In sync"
+    assert repo_sync.format_status_token("IN_SYNC", True) == "\x1b[32mIn sync\x1b[0m"
+    assert repo_sync.format_status_token("UNKNOWN", True) == "Unknown"
 
 
 @pytest.mark.parametrize(
@@ -202,27 +202,26 @@ def test_get_remote_commit_info_handles_bad_output(monkeypatch: pytest.MonkeyPat
     assert info == repo_sync.RemoteCommitInfo(message="(no remote commit)", age="-")
 
 
-def test_render_repo_block_plain_and_error() -> None:
-    status = make_status(path=Path("/tmp/myrepo"), branch="main")
-    remote = repo_sync.RemoteCommitInfo(message="fix bug", age="2h ago")
-
-    lines = repo_sync.render_repo_block(status, remote, use_color=False)
-
-    assert lines[0] == "myrepo IN_SYNC"
-    assert "  local path: /tmp/myrepo" in lines
-    assert "  local branch: main" in lines
-    assert "  remote commit: fix bug" in lines
-    assert "  remote age: 2h ago" in lines
-
-    err_lines = repo_sync.render_repo_block(make_status(error="broken"), remote, use_color=False)
-    assert err_lines[-1] == "  error: broken"
+def test_format_repo_summary_line_alignment_and_status_case() -> None:
+    line = repo_sync.format_repo_summary_line(
+        repo_name="myrepo",
+        repo_name_width=10,
+        initial_status="NEEDS_PULL",
+        final_status="IN_SYNC",
+        use_color=False,
+    )
+    assert line == "myrepo      Needs pull → In sync"
 
 
-def test_render_repo_block_colorized() -> None:
-    status = make_status(path=Path("/tmp/myrepo"), behind=1)
-    lines = repo_sync.render_repo_block(status, repo_sync.RemoteCommitInfo("m", "a"), use_color=True)
-    assert "\x1b[36mmyrepo\x1b[0m" in lines[0]
-    assert "\x1b[33mNEEDS_PULL\x1b[0m" in lines[0]
+def test_format_repo_summary_line_colorizes_only_status() -> None:
+    line = repo_sync.format_repo_summary_line(
+        repo_name="myrepo",
+        repo_name_width=6,
+        initial_status="NEEDS_PULL",
+        final_status="IN_SYNC",
+        use_color=True,
+    )
+    assert line == "myrepo  \x1b[33mNeeds pull\x1b[0m → \x1b[32mIn sync\x1b[0m"
 
 
 def test_run_git_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,15 +332,13 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
-    monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
-    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC", "  local path: /tmp/r1"])
 
     rc = repo_sync.main()
     out = capsys.readouterr()
 
     assert rc == 0
     assert "repo-sync (1 repos)" in out.out
-    assert "r1 IN_SYNC" in out.out
+    assert "r1  In sync → In sync" in out.out
 
 
 def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -355,7 +352,6 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
-    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
     monkeypatch.setattr(repo_sync, "sync_repo", lambda *_a, **_k: ["fetched origin", "already up to date"])
     monkeypatch.setattr(repo_sync, "summarize_sync_status", lambda *_a, **_k: "IN_SYNC")
 
@@ -363,8 +359,7 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     out = capsys.readouterr()
 
     assert rc == 0
-    assert "  -> fetched origin" in out.out
-    assert "  => IN_SYNC" in out.out
+    assert "r1  In sync → In sync" in out.out
 
 
 def test_main_with_skip_in_sync_skips_sync_actions(
@@ -384,8 +379,6 @@ def test_main_with_skip_in_sync_skips_sync_actions(
     monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
     monkeypatch.setattr(repo_sync, "get_remote_commit_info", lambda *_a, **_k: repo_sync.RemoteCommitInfo("msg", "1h ago"))
-    monkeypatch.setattr(repo_sync, "render_repo_block", lambda *_a, **_k: ["r1 IN_SYNC"])
-
     called = {"sync_repo": False, "summarize": False}
 
     def fake_sync_repo(*_a, **_k):
@@ -403,8 +396,7 @@ def test_main_with_skip_in_sync_skips_sync_actions(
     out = capsys.readouterr()
 
     assert rc == 0
-    assert "  -> skip: already in sync" in out.out
-    assert "  => IN_SYNC" in out.out
+    assert "r1  In sync → In sync" in out.out
     assert called["sync_repo"] is False
     assert called["summarize"] is False
 
@@ -433,3 +425,23 @@ def test_main_no_fetch_skips_prefetch(monkeypatch: pytest.MonkeyPatch, capsys: p
     _out = capsys.readouterr()
     assert rc == 0
     assert called["fetch"] is False
+
+def test_main_compact_output_has_only_header_spacer(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = Path("/tmp/fake.toml")
+    repos = [Path("/tmp/r1"), Path("/tmp/longer")]
+
+    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
+    monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0], repos[1]} else False)
+    monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
+    monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda repo: make_status(path=repo, clean=True))
+
+    rc = repo_sync.main()
+    out = capsys.readouterr()
+
+    assert rc == 0
+    lines = out.out.splitlines()
+    assert lines[0] == "repo-sync (2 repos)"
+    assert lines[1] == ""
+    assert lines[2].startswith("r1")
+    assert lines[3].startswith("longer")
