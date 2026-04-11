@@ -213,6 +213,22 @@ def test_format_repo_summary_line_alignment_and_status_case() -> None:
     assert line == "myrepo      Needs pull → In sync"
 
 
+def test_run_with_spinner_disabled_returns_action_result() -> None:
+    seen: list[str] = []
+
+    def action() -> str:
+        seen.append("ran")
+        return "ok"
+
+    result = repo_sync.run_with_spinner(False, "r1", "Checking", action)
+    assert result == "ok"
+    assert seen == ["ran"]
+
+
+def test_format_progress_line_uses_spinner_frame() -> None:
+    assert repo_sync.format_progress_line("/", "r1") == "\r/ Checking r1"
+
+
 def test_format_repo_summary_line_colorizes_only_status() -> None:
     line = repo_sync.format_repo_summary_line(
         repo_name="myrepo",
@@ -245,6 +261,36 @@ def test_run_git_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_sync_repo_skip_paths() -> None:
     assert repo_sync.sync_repo(Path("/tmp/x"), make_status(error="e")) == ["skip: e"]
     assert repo_sync.sync_repo(Path("/tmp/x"), make_status(clean=False)) == ["skip: repo is dirty"]
+
+
+def test_sync_repo_with_spinner_full_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    phases: list[str] = []
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run_with_spinner(enabled: bool, repo_name: str, phase: str, action, interval: float = 0.1):
+        phases.append(phase)
+        return action()
+
+    def fake_run_git(_repo: Path, *args: str):
+        calls.append(args)
+        return True, ""
+
+    states = iter(
+        [
+            make_status(behind=1, ahead=0, clean=True),
+            make_status(behind=0, ahead=1, clean=True),
+        ]
+    )
+
+    monkeypatch.setattr(repo_sync, "run_with_spinner", fake_run_with_spinner)
+    monkeypatch.setattr(repo_sync, "run_git", fake_run_git)
+    monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: next(states))
+
+    actions = repo_sync.sync_repo_with_spinner(Path("/tmp/repo"), make_status(clean=True), False, True, "r1")
+
+    assert actions == ["fetched origin", "pulled --rebase", "pushed"]
+    assert calls == [("fetch", "origin"), ("pull", "--rebase"), ("push",)]
+    assert phases == ["Fetching", "Pulling", "Pushing"]
 
 
 def test_sync_repo_full_flow(monkeypatch: pytest.MonkeyPatch) -> None:

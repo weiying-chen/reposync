@@ -5,6 +5,7 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -85,6 +86,37 @@ def format_repo_summary_line(
     before = format_status_token(initial_status, use_color)
     after = format_status_token(final_status, use_color)
     return f"{name_column}  {before} → {after}"
+
+
+def format_progress_line(frame: str, repo_name: str, phase: str = "Checking") -> str:
+    return f"\r{frame} {phase} {repo_name}"
+
+
+def run_with_spinner(enabled: bool, repo_name: str, phase: str, action, interval: float = 0.1):
+    if not enabled:
+        return action()
+
+    stop = threading.Event()
+    frames = ("|", "/", "-", "\\")
+
+    def animate() -> None:
+        index = 0
+        while not stop.is_set():
+            frame = frames[index % len(frames)]
+            sys.stdout.write(format_progress_line(frame, repo_name, phase))
+            sys.stdout.flush()
+            index += 1
+            stop.wait(interval)
+
+    spinner = threading.Thread(target=animate, daemon=True)
+    spinner.start()
+    try:
+        return action()
+    finally:
+        stop.set()
+        spinner.join()
+        sys.stdout.write("\r\033[K")
+        sys.stdout.flush()
 
 
 def run_git_status(repo: Path) -> RepoStatus:
@@ -329,6 +361,76 @@ def sync_repo(repo: Path, status: RepoStatus, skip_fetch: bool = False) -> list[
     return actions
 
 
+def sync_repo_with_spinner(
+    repo: Path,
+    status: RepoStatus,
+    skip_fetch: bool,
+    is_interactive: bool,
+    repo_name: str,
+) -> list[str]:
+    actions: list[str] = []
+
+    if status.error:
+        actions.append(f"skip: {status.error}")
+        return actions
+
+    if not status.clean:
+        actions.append("skip: repo is dirty")
+        return actions
+
+    if skip_fetch:
+        refreshed = status
+    else:
+        ok, msg = run_with_spinner(
+            is_interactive,
+            repo_name,
+            "Fetching",
+            lambda: run_git(repo, "fetch", "origin"),
+        )
+        if not ok:
+            actions.append(f"fetch failed: {msg}")
+            return actions
+        actions.append("fetched origin")
+
+        refreshed = run_git_status(repo)
+        if refreshed.error:
+            actions.append(f"status failed after fetch: {refreshed.error}")
+            return actions
+
+    if refreshed.behind > 0:
+        ok, msg = run_with_spinner(
+            is_interactive,
+            repo_name,
+            "Pulling",
+            lambda: run_git(repo, "pull", "--rebase"),
+        )
+        if not ok:
+            actions.append(f"pull --rebase failed: {msg}")
+            return actions
+        actions.append("pulled --rebase")
+
+        refreshed = run_git_status(repo)
+        if refreshed.error:
+            actions.append(f"status failed after pull: {refreshed.error}")
+            return actions
+
+    if refreshed.ahead > 0:
+        ok, msg = run_with_spinner(
+            is_interactive,
+            repo_name,
+            "Pushing",
+            lambda: run_git(repo, "push"),
+        )
+        if not ok:
+            actions.append(f"push failed: {msg}")
+            return actions
+        actions.append("pushed")
+
+    if len(actions) == 1:
+        actions.append("already up to date")
+    return actions
+
+
 def summarize_sync_status(repo: Path, fallback: RepoStatus) -> str:
     final = run_git_status(repo)
     if final.error:
@@ -365,7 +467,8 @@ def main() -> int:
         help="Do not fetch before status checks.",
     )
     args = parser.parse_args()
-    use_color = not args.no_color and sys.stdout.isatty()
+    is_interactive = sys.stdout.isatty()
+    use_color = not args.no_color and is_interactive
 
     config_path = Path(os.path.expanduser(args.config)).resolve()
     if not config_path.exists():
@@ -381,6 +484,8 @@ def main() -> int:
     print(f"repo-sync ({len(repos)} repos)")
     print()
     name_width = max((len(repo.name) for repo in repos), default=0)
+    spinner_frames = ("|", "/", "-", "\\")
+    spinner_index = 0
 
     for i, repo in enumerate(repos):
         if not repo.exists():
@@ -402,7 +507,12 @@ def main() -> int:
 
         did_prefetch = False
         if not args.no_fetch and repo.exists() and not status.error:
-            ok, _msg = run_git(repo, "fetch", "origin")
+            ok, _msg = run_with_spinner(
+                is_interactive,
+                repo.name,
+                "Fetching",
+                lambda: run_git(repo, "fetch", "origin"),
+            )
             if ok:
                 refreshed = run_git_status(repo)
                 if not refreshed.error:
@@ -416,7 +526,13 @@ def main() -> int:
             if args.skip_in_sync and initial_status == "IN_SYNC":
                 final_status = "IN_SYNC"
             else:
-                sync_repo(repo, status, skip_fetch=did_prefetch)
+                sync_repo_with_spinner(
+                    repo,
+                    status,
+                    did_prefetch,
+                    is_interactive,
+                    repo.name,
+                )
                 final_status = summarize_sync_status(repo, status)
 
         print(
