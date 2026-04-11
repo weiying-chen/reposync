@@ -38,7 +38,6 @@ class RemoteCommitInfo:
 
 
 COLOR_RESET = "\033[0m"
-COLOR_CYAN = "\033[36m"
 STATUS_COLORS = {
     "IN_SYNC": "\033[32m",
     "NEEDS_PULL": "\033[33m",
@@ -49,6 +48,18 @@ STATUS_COLORS = {
 }
 
 
+def status_label(status: str) -> str:
+    labels = {
+        "IN_SYNC": "In sync",
+        "NEEDS_PULL": "Needs pull",
+        "NEEDS_PUSH": "Needs push",
+        "DIVERGED": "Diverged",
+        "DIRTY": "Dirty",
+        "ERROR": "Error",
+    }
+    return labels.get(status, status.replace("_", " ").title())
+
+
 def colorize(text: str, color_code: str, enabled: bool) -> str:
     if not enabled:
         return text
@@ -56,10 +67,24 @@ def colorize(text: str, color_code: str, enabled: bool) -> str:
 
 
 def format_status_token(status: str, use_color: bool) -> str:
+    label = status_label(status)
     color = STATUS_COLORS.get(status, "")
     if not color:
-        return status
-    return colorize(status, color, use_color)
+        return label
+    return colorize(label, color, use_color)
+
+
+def format_repo_summary_line(
+    repo_name: str,
+    repo_name_width: int,
+    initial_status: str,
+    final_status: str,
+    use_color: bool,
+) -> str:
+    name_column = repo_name.ljust(repo_name_width)
+    before = format_status_token(initial_status, use_color)
+    after = format_status_token(final_status, use_color)
+    return f"{name_column}  {before} → {after}"
 
 
 def run_git_status(repo: Path) -> RepoStatus:
@@ -246,25 +271,6 @@ def get_remote_commit_info(repo: Path, status: RepoStatus) -> RemoteCommitInfo:
     return RemoteCommitInfo(message=message, age=age)
 
 
-def render_repo_block(status: RepoStatus, remote: RemoteCommitInfo, use_color: bool) -> list[str]:
-    name = status.path.name
-    s_status = sync_status(status)
-    name_display = colorize(name, COLOR_CYAN, use_color)
-    status_display = format_status_token(s_status, use_color)
-
-    lines = [f"{name_display} {status_display}"]
-    lines.append(f"  local path: {status.path}")
-    lines.append(f"  local branch: {status.branch}")
-
-    if status.error:
-        lines.append(f"  error: {status.error}")
-    else:
-        lines.append(f"  remote commit: {remote.message}")
-        lines.append(f"  remote age: {remote.age}")
-
-    return lines
-
-
 def run_git(repo: Path, *args: str) -> tuple[bool, str]:
     cmd = ["git", "-C", str(repo), *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -374,6 +380,7 @@ def main() -> int:
 
     print(f"repo-sync ({len(repos)} repos)")
     print()
+    name_width = max((len(repo.name) for repo in repos), default=0)
 
     for i, repo in enumerate(repos):
         if not repo.exists():
@@ -402,23 +409,25 @@ def main() -> int:
                     status = refreshed
                     did_prefetch = True
 
-        remote = get_remote_commit_info(repo, status)
-        for line in render_repo_block(status, remote, use_color):
-            print(line)
+        initial_status = sync_status(status)
+        final_status = initial_status
 
         if args.sync:
-            if args.skip_in_sync and sync_status(status) == "IN_SYNC":
-                actions = ["skip: already in sync"]
+            if args.skip_in_sync and initial_status == "IN_SYNC":
                 final_status = "IN_SYNC"
             else:
-                actions = sync_repo(repo, status, skip_fetch=did_prefetch)
+                sync_repo(repo, status, skip_fetch=did_prefetch)
                 final_status = summarize_sync_status(repo, status)
-            for action in actions:
-                print(f"  -> {action}")
-            print(f"  => {format_status_token(final_status, use_color)}")
 
-        if i < len(repos) - 1:
-            print()
+        print(
+            format_repo_summary_line(
+                repo_name=repo.name,
+                repo_name_width=name_width,
+                initial_status=initial_status,
+                final_status=final_status,
+                use_color=use_color,
+            )
+        )
 
     return 0
 
