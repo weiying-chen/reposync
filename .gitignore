@@ -1,7 +1,4 @@
 repos.toml
 __pycache__/
 *.pyc
-
-.codex
-
 .codex
