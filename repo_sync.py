@@ -48,6 +48,8 @@ STATUS_COLORS = {
     "ERROR": "\033[31m",
 }
 
+SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
 
 def status_label(status: str) -> str:
     labels = {
@@ -97,7 +99,7 @@ def run_with_spinner(enabled: bool, repo_name: str, phase: str, action, interval
         return action()
 
     stop = threading.Event()
-    frames = ("|", "/", "-", "\\")
+    frames = SPINNER_FRAMES
 
     def animate() -> None:
         index = 0
@@ -484,10 +486,8 @@ def main() -> int:
     print(f"repo-sync ({len(repos)} repos)")
     print()
     name_width = max((len(repo.name) for repo in repos), default=0)
-    spinner_frames = ("|", "/", "-", "\\")
-    spinner_index = 0
 
-    for i, repo in enumerate(repos):
+    for repo in repos:
         if not repo.exists():
             status = RepoStatus(
                 path=repo,

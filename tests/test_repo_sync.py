@@ -229,6 +229,10 @@ def test_format_progress_line_uses_spinner_frame() -> None:
     assert repo_sync.format_progress_line("/", "r1") == "\r/ Checking r1"
 
 
+def test_spinner_frames_use_braille_style() -> None:
+    assert repo_sync.SPINNER_FRAMES == ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+
 def test_format_repo_summary_line_colorizes_only_status() -> None:
     line = repo_sync.format_repo_summary_line(
         repo_name="myrepo",
