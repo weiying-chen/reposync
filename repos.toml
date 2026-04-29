@@ -5,4 +5,5 @@ repos = [
   "~/node/puente",
   "~/python/word",
   "~/python/repo-sync",
+  "~/shell/watchpick",
 ]
