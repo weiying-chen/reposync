@@ -1,7 +1,6 @@
 repos = [
   "~/node/sub",
   "~/node/aliveline",
-  "~/node/autopack",
   "~/node/puente",
   "~/python/word",
   "~/python/repo-sync",
