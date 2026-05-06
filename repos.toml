@@ -3,5 +3,4 @@ repos = [
   "~/node/aliveline",
   "~/python/word",
   "~/python/repo-sync",
-  "~/shell/watchpick",
 ]
