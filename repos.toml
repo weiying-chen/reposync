@@ -1,7 +1,7 @@
 repos = [
-  "~/node/sub",
-  "~/node/aliveline",
-  "~/python/tasks",
-  "~/python/word",
-  "~/python/repo-sync",
+  { path = "~/node/sub", url = "git@github.com:weiying-chen/sub.git" },
+  { path = "~/node/aliveline", url = "git@github.com:weiying-chen/aliveline.git" },
+  { path = "~/python/tasks", url = "git@github.com:weiying-chen/tasks.git" },
+  { path = "~/python/word", url = "git@github.com:weiying-chen/word.git" },
+  { path = "~/python/repo-sync", url = "git@github.com:weiying-chen/repo-sync.git" },
 ]
