@@ -2,4 +2,5 @@
 repos = [
   "~/text/ev4",
   "~/python/word",
+  { path = "~/python/tasks", url = "git@github.com:your-org/tasks.git" },
 ]

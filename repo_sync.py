@@ -38,6 +38,12 @@ class RemoteCommitInfo:
     age: str
 
 
+@dataclass
+class RepoTarget:
+    path: Path
+    clone_url: str | None = None
+
+
 COLOR_RESET = "\033[0m"
 STATUS_COLORS = {
     "IN_SYNC": "\033[32m",
@@ -205,7 +211,7 @@ def run_git_status(repo: Path) -> RepoStatus:
     )
 
 
-def load_repos(config_path: Path) -> list[Path]:
+def load_repos(config_path: Path) -> list[RepoTarget]:
     raw = config_path.read_bytes()
     data = tomllib.loads(raw.decode("utf-8"))
 
@@ -213,14 +219,38 @@ def load_repos(config_path: Path) -> list[Path]:
     if not isinstance(repos, list):
         raise ValueError("Config must include a list named 'repos'.")
 
-    out: list[Path] = []
+    out: list[RepoTarget] = []
     for item in repos:
-        if not isinstance(item, str):
-            raise ValueError("Every entry in 'repos' must be a string path.")
-        expanded = os.path.expandvars(os.path.expanduser(item))
-        out.append(Path(expanded).resolve())
+        if isinstance(item, str):
+            expanded = os.path.expandvars(os.path.expanduser(item))
+            out.append(RepoTarget(path=Path(expanded).resolve()))
+            continue
+
+        if isinstance(item, dict):
+            raw_path = item.get("path")
+            raw_url = item.get("url")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                raise ValueError("Table entries in 'repos' must include 'path' as a non-empty string.")
+            if raw_url is not None and (not isinstance(raw_url, str) or not raw_url.strip()):
+                raise ValueError("'url' must be a non-empty string when provided.")
+
+            expanded = os.path.expandvars(os.path.expanduser(raw_path))
+            clone_url = raw_url.strip() if isinstance(raw_url, str) else None
+            out.append(RepoTarget(path=Path(expanded).resolve(), clone_url=clone_url))
+            continue
+
+        raise ValueError("Every entry in 'repos' must be a string path or table.")
 
     return out
+
+
+def clone_repo(path: Path, clone_url: str) -> tuple[bool, str]:
+    cmd = ["git", "clone", clone_url, str(path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode == 0:
+        return True, proc.stdout.strip()
+    msg = proc.stderr.strip() or proc.stdout.strip() or "git clone failed"
+    return False, msg
 
 
 def sync_status(status: RepoStatus) -> str:
@@ -485,9 +515,10 @@ def main() -> int:
 
     print(f"repo-sync ({len(repos)} repos)")
     print()
-    name_width = max((len(repo.name) for repo in repos), default=0)
+    name_width = max((len(repo.path.name) for repo in repos), default=0)
 
-    for repo in repos:
+    for target in repos:
+        repo = target.path
         if not repo.exists():
             status = RepoStatus(
                 path=repo,
@@ -523,6 +554,30 @@ def main() -> int:
         final_status = initial_status
 
         if args.sync:
+            if not repo.exists() and target.clone_url:
+                ok, msg = run_with_spinner(
+                    is_interactive,
+                    repo.name,
+                    "Cloning",
+                    lambda: clone_repo(repo, target.clone_url or ""),
+                )
+                if ok:
+                    status = run_git_status(repo)
+                else:
+                    status = RepoStatus(
+                        path=repo,
+                        branch="-",
+                        upstream=None,
+                        ahead=0,
+                        behind=0,
+                        staged=0,
+                        modified=0,
+                        untracked=0,
+                        conflicts=0,
+                        clean=False,
+                        error=f"clone failed: {msg}",
+                    )
+
             if args.skip_in_sync and initial_status == "IN_SYNC":
                 final_status = "IN_SYNC"
             else:
