@@ -513,7 +513,7 @@ def main() -> int:
         print(f"Failed to load config: {exc}", file=sys.stderr)
         return 2
 
-    print(f"repo-sync ({len(repos)} repos)")
+    print(f"reposync ({len(repos)} repos)")
     print()
     name_width = max((len(repo.path.name) for repo in repos), default=0)
 

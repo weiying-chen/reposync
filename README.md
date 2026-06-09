@@ -1,4 +1,4 @@
-# repo-sync
+# reposync
 
 Check git status for multiple repositories listed in a TOML config.
 
@@ -15,7 +15,7 @@ Check git status for multiple repositories listed in a TOML config.
 
 ## Run
 ```bash
-python3 repo_sync.py --config repos.toml
+python3 reposync.py --config repos.toml
 ```
 
 ## Config format
@@ -28,4 +28,4 @@ repos = [
 ```
 
 String entries are existing local paths.  
-Table entries let `repo-sync --sync` clone a missing repo first, then continue normal fetch/pull/push flow.
+Table entries let `reposync --sync` clone a missing repo first, then continue normal fetch/pull/push flow.

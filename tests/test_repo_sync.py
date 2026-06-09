@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import repo_sync
+import reposync as repo_sync
 
 
 def make_status(
@@ -124,7 +124,7 @@ def test_personal_repos_config_includes_bin_backing_repos() -> None:
         Path.home().joinpath("python/posts-tools").resolve(),
         Path.home().joinpath("python/subs-tools").resolve(),
         Path.home().joinpath("python/notify").resolve(),
-        Path.home().joinpath("python/repo-sync").resolve(),
+        Path.home().joinpath("python/reposync").resolve(),
         Path.home().joinpath("python/tasks").resolve(),
         Path.home().joinpath("python/watchpick").resolve(),
         Path.home().joinpath("shell/dotsync").resolve(),
@@ -402,7 +402,7 @@ def test_summarize_sync_status(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_main_missing_config(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", "/tmp/does-not-exist.toml"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", "/tmp/does-not-exist.toml"])
     rc = repo_sync.main()
     out = capsys.readouterr()
     assert rc == 2
@@ -414,7 +414,7 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     repos = [repo_sync.RepoTarget(path=Path("/tmp/r1"), clone_url=None)]
     st = make_status(path=repos[0].path, clean=True)
 
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", str(cfg), "--no-color"])
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0].path} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
@@ -424,7 +424,7 @@ def test_main_happy_path_no_color(monkeypatch: pytest.MonkeyPatch, capsys: pytes
     out = capsys.readouterr()
 
     assert rc == 0
-    assert "repo-sync (1 repos)" in out.out
+    assert "reposync (1 repos)" in out.out
     assert "r1  In sync → In sync" in out.out
 
 
@@ -433,7 +433,7 @@ def test_main_with_sync_prints_actions(monkeypatch: pytest.MonkeyPatch, capsys: 
     repos = [repo_sync.RepoTarget(path=Path("/tmp/r1"), clone_url=None)]
     st = make_status(path=repos[0].path, clean=True)
 
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--sync", "--no-color"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", str(cfg), "--sync", "--no-color"])
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0].path} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git", lambda *_a, **_k: (True, ""))
@@ -459,7 +459,7 @@ def test_main_with_skip_in_sync_skips_sync_actions(
     monkeypatch.setattr(
         repo_sync.sys,
         "argv",
-        ["repo_sync.py", "--config", str(cfg), "--sync", "--skip-in-sync", "--no-color"],
+        ["reposync.py", "--config", str(cfg), "--sync", "--skip-in-sync", "--no-color"],
     )
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0].path} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
@@ -493,7 +493,7 @@ def test_main_no_fetch_skips_prefetch(monkeypatch: pytest.MonkeyPatch, capsys: p
     repos = [repo_sync.RepoTarget(path=Path("/tmp/r1"), clone_url=None)]
     st = make_status(path=repos[0].path, clean=True, behind=1)
 
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-fetch", "--no-color"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", str(cfg), "--no-fetch", "--no-color"])
     monkeypatch.setattr(Path, "exists", lambda self: True if self in {cfg, repos[0].path} else False)
     monkeypatch.setattr(repo_sync, "load_repos", lambda _cfg: repos)
     monkeypatch.setattr(repo_sync, "run_git_status", lambda _repo: st)
@@ -520,7 +520,7 @@ def test_main_compact_output_has_only_header_spacer(monkeypatch: pytest.MonkeyPa
         repo_sync.RepoTarget(path=Path("/tmp/longer"), clone_url=None),
     ]
 
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--no-color"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", str(cfg), "--no-color"])
     monkeypatch.setattr(
         Path,
         "exists",
@@ -535,7 +535,7 @@ def test_main_compact_output_has_only_header_spacer(monkeypatch: pytest.MonkeyPa
 
     assert rc == 0
     lines = out.out.splitlines()
-    assert lines[0] == "repo-sync (2 repos)"
+    assert lines[0] == "reposync (2 repos)"
     assert lines[1] == ""
     assert lines[2].startswith("r1")
     assert lines[3].startswith("longer")
@@ -547,7 +547,7 @@ def test_main_sync_clones_missing_repo_with_url(monkeypatch: pytest.MonkeyPatch,
     repos = [repo_sync.RepoTarget(path=repo_path, clone_url="git@github.com:org/tasks.git")]
     st = make_status(path=repo_path, clean=True, ahead=0, behind=0)
 
-    monkeypatch.setattr(repo_sync.sys, "argv", ["repo_sync.py", "--config", str(cfg), "--sync", "--no-color"])
+    monkeypatch.setattr(repo_sync.sys, "argv", ["reposync.py", "--config", str(cfg), "--sync", "--no-color"])
     state = {"exists": False}
 
     def fake_exists(self: Path) -> bool:
