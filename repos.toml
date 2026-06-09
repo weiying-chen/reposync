@@ -4,4 +4,5 @@ repos = [
   { path = "~/python/tasks", url = "git@github.com:weiying-chen/tasks.git" },
   { path = "~/python/word", url = "git@github.com:weiying-chen/word.git" },
   { path = "~/python/repo-sync", url = "git@github.com:weiying-chen/repo-sync.git" },
+  { path = "~/shell/dotsync", url = "git@github.com:weiying-chen/dotsync.git" },
 ]

@@ -115,6 +115,14 @@ def test_load_repos_accepts_object_entries_with_clone_url(tmp_path: Path) -> Non
     assert repos[0].clone_url == "git@github.com:weiying-chen/tasks.git"
 
 
+def test_personal_repos_config_includes_dotsync() -> None:
+    repos = repo_sync.load_repos(Path(__file__).resolve().parents[1] / "repos.toml")
+    paths = {repo.path for repo in repos}
+
+    assert Path.home().joinpath("python/tasks").resolve() in paths
+    assert Path.home().joinpath("shell/dotsync").resolve() in paths
+
+
 def test_load_repos_validates_schema(tmp_path: Path) -> None:
     bad = tmp_path / "bad.toml"
     bad.write_text('repos = "not-a-list"\n', encoding="utf-8")
