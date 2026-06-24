@@ -5,6 +5,7 @@ repos = [
   { path = "~/python/notify", url = "git@github.com:weiying-chen/notify.git" },
   { path = "~/python/posts-tools", url = "git@github.com:weiying-chen/posts-tools.git" },
   { path = "~/python/reposync", url = "git@github.com:weiying-chen/reposync.git" },
+  { path = "~/python/sources-tools", url = "git@github.com:weiying-chen/sources-tools.git" },
   { path = "~/python/subs-tools", url = "git@github.com:weiying-chen/subs-tools.git" },
   { path = "~/python/tasks", url = "git@github.com:weiying-chen/tasks.git" },
   { path = "~/python/watchpick", url = "git@github.com:weiying-chen/watchpick.git" },
