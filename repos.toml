@@ -1,6 +1,5 @@
 repos = [
   { path = "~/node/sub", url = "git@github.com:weiying-chen/sub.git" },
-  { path = "~/node/aliveline", url = "git@github.com:weiying-chen/aliveline.git" },
   { path = "~/python/news-tools", url = "git@github.com:weiying-chen/news-tools.git" },
   { path = "~/python/notify", url = "git@github.com:weiying-chen/notify.git" },
   { path = "~/python/posts-tools", url = "git@github.com:weiying-chen/posts-tools.git" },
