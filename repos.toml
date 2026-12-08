@@ -7,7 +7,6 @@ repos = [
   { path = "~/python/sources-tools", url = "git@github.com:weiying-chen/sources-tools.git" },
   { path = "~/python/subs-tools", url = "git@github.com:weiying-chen/subs-tools.git" },
   { path = "~/python/tasks", url = "git@github.com:weiying-chen/tasks.git" },
-  { path = "~/python/watchpick", url = "git@github.com:weiying-chen/watchpick.git" },
   { path = "~/python/word", url = "git@github.com:weiying-chen/word.git" },
   { path = "~/shell/dotsync", url = "git@github.com:weiying-chen/dotsync.git" },
 ]
