@@ -1,12 +1,10 @@
 repos = [
   { path = "~/node/sub", url = "git@github.com:weiying-chen/sub.git" },
   { path = "~/python/news-tools", url = "git@github.com:weiying-chen/news-tools.git" },
-  { path = "~/python/notify", url = "git@github.com:weiying-chen/notify.git" },
   { path = "~/python/posts-tools", url = "git@github.com:weiying-chen/posts-tools.git" },
   { path = "~/python/reposync", url = "git@github.com:weiying-chen/reposync.git" },
   { path = "~/python/sources-tools", url = "git@github.com:weiying-chen/sources-tools.git" },
   { path = "~/python/subs-tools", url = "git@github.com:weiying-chen/subs-tools.git" },
   { path = "~/python/tasks", url = "git@github.com:weiying-chen/tasks.git" },
   { path = "~/python/word", url = "git@github.com:weiying-chen/word.git" },
-  { path = "~/shell/dotsync", url = "git@github.com:weiying-chen/dotsync.git" },
 ]

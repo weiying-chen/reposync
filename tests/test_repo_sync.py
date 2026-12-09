@@ -123,14 +123,16 @@ def test_personal_repos_config_includes_bin_backing_repos() -> None:
         Path.home().joinpath("python/news-tools").resolve(),
         Path.home().joinpath("python/posts-tools").resolve(),
         Path.home().joinpath("python/subs-tools").resolve(),
-        Path.home().joinpath("python/notify").resolve(),
         Path.home().joinpath("python/reposync").resolve(),
         Path.home().joinpath("python/tasks").resolve(),
-        Path.home().joinpath("shell/dotsync").resolve(),
     }
 
     assert expected <= paths
-    assert Path.home().joinpath("python/watchpick").resolve() not in paths
+    excluded = {
+        Path.home().joinpath(relative).resolve()
+        for relative in ("python/watchpick", "shell/dotsync", "python/notify")
+    }
+    assert paths.isdisjoint(excluded)
 
 
 def test_load_repos_validates_schema(tmp_path: Path) -> None:
