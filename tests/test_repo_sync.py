@@ -133,6 +133,9 @@ def test_personal_repos_config_includes_bin_backing_repos() -> None:
         for relative in ("python/watchpick", "shell/dotsync", "python/notify")
     }
     assert paths.isdisjoint(excluded)
+    assert [repo.path.name for repo in repos[-4:]] == [
+        "subs-tools", "news-tools", "posts-tools", "sources-tools",
+    ]
 
 
 def test_load_repos_validates_schema(tmp_path: Path) -> None:
